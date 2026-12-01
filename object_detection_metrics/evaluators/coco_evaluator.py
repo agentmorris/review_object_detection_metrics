@@ -26,7 +26,7 @@ import numpy as np
 from object_detection_metrics.bounding_box import BBFormat
 
 
-def get_coco_summary(groundtruth_bbs, detected_bbs, include_recall_metrics=False):
+def get_coco_summary(groundtruth_bbs, detected_bbs, include_recall_metrics=False, max_dets=100):
     """Calculate the 12 standard metrics used in COCOEval,
         AP, AP50, AP75,
         AR1, AR10, AR100,
@@ -37,15 +37,28 @@ def get_coco_summary(groundtruth_bbs, detected_bbs, include_recall_metrics=False
         that class is removed from the average calculation.
         If for a given calculation, no metrics whatsoever are available, returns NaN.
 
+        Only the max_dets highest-confidence detections of each class in each image are
+        evaluated (100 in COCOEval). The AR100 entry is the recall at max_dets detections;
+        its key is "AR{max_dets}", or "ARall" when max_dets is None.
+
     Parameters
         ----------
             groundtruth_bbs : list
                 A list containing objects of type BoundingBox representing the ground-truth bounding boxes.
             detected_bbs : list
                 A list containing objects of type BoundingBox representing the detected bounding boxes.
+            include_recall_metrics : bool
+                Whether to also compute the AR metrics.
+            max_dets : int or None
+                Maximum number of detections per image and class used for AP and the AR{max_dets},
+                ARsmall, ARmedium and ARlarge metrics (default 100, as in COCOEval). None uses all
+                detections. AR1 and AR10 always use 1 and 10 detections.
     Returns:
             A dictionary with one entry for each metric.
     """
+
+    if max_dets is not None and (not isinstance(max_dets, int) or max_dets < 1):
+        raise ValueError('max_dets must be a positive integer or None, got {}'.format(max_dets))
 
     print('Grouping detections by image/class')
     
@@ -97,9 +110,9 @@ def get_coco_summary(groundtruth_bbs, detected_bbs, include_recall_metrics=False
 
     print('Computing AP')
     
-    # compute simple AP with all thresholds, using up to 100 dets, and all areas
+    # compute simple AP with all thresholds, using up to max_dets dets, and all areas
     full = {
-        i: _evaluate(iou_threshold=i, max_dets=100, area_range=(0, np.inf))
+        i: _evaluate(iou_threshold=i, max_dets=max_dets, area_range=(0, np.inf))
         for i in tqdm(iou_thresholds)
     }
 
@@ -109,14 +122,14 @@ def get_coco_summary(groundtruth_bbs, detected_bbs, include_recall_metrics=False
 
     print('AP is {}'.format(AP))
     
-    # max recall for 100 dets can also be calculated here
+    # max recall for max_dets dets can also be calculated here
     AR100 = np.mean(
         [x['TP'] / x['total positives'] for k in full for x in full[k] if x['TP'] is not None])
 
     print('Computing "small" AP')
     
     small = {
-        i: _evaluate(iou_threshold=i, max_dets=100, area_range=(0, 32**2))
+        i: _evaluate(iou_threshold=i, max_dets=max_dets, area_range=(0, 32**2))
         for i in tqdm(iou_thresholds)
     }
     APsmall = [x['AP'] for k in small for x in small[k] if x['AP'] is not None]
@@ -129,7 +142,7 @@ def get_coco_summary(groundtruth_bbs, detected_bbs, include_recall_metrics=False
     print('Computing "medium" AP')
 
     medium = {
-        i: _evaluate(iou_threshold=i, max_dets=100, area_range=(32**2, 96**2))
+        i: _evaluate(iou_threshold=i, max_dets=max_dets, area_range=(32**2, 96**2))
         for i in tqdm(iou_thresholds)
     }
     APmedium = [x['AP'] for k in medium for x in medium[k] if x['AP'] is not None]
@@ -142,7 +155,7 @@ def get_coco_summary(groundtruth_bbs, detected_bbs, include_recall_metrics=False
     print('Computing "large" AP')
     
     large = {
-        i: _evaluate(iou_threshold=i, max_dets=100, area_range=(96**2, np.inf))
+        i: _evaluate(iou_threshold=i, max_dets=max_dets, area_range=(96**2, np.inf))
         for i in tqdm(iou_thresholds)
     }
     APlarge = [x['AP'] for k in large for x in large[k] if x['AP'] is not None]
@@ -189,7 +202,7 @@ def get_coco_summary(groundtruth_bbs, detected_bbs, include_recall_metrics=False
     if include_recall_metrics:
         d["AR1"] = AR1
         d["AR10"] = AR10
-        d["AR100"] = AR100
+        d["ARall" if max_dets is None else "AR{}".format(max_dets)] = AR100
         d["ARsmall"] = ARsmall
         d["ARmedium"] = ARmedium
         d["ARlarge"] = ARlarge
